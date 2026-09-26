@@ -37,7 +37,9 @@ const canvasEl = {
 };
 const listeners = {};
 const cardEl = {
-  clientWidth: 612, style: {}, classList: {
+  clientWidth: 612, style: {},
+  addEventListener: (ev, fn) => { (listeners['card:' + ev] = listeners['card:' + ev] || []).push(fn); },
+  classList: {
     _s: new Set(),
     toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); },
     remove(c) { this._s.delete(c); },
@@ -48,6 +50,7 @@ const headEl = { appendChild: () => {} };
 global.document = {
   readyState: 'complete',
   getElementById: id => (id === 'game-canvas' ? canvasEl : cardEl),
+  body: { classList: { contains: () => false, add() {}, remove() {} } },
   addEventListener: (ev, fn) => { (listeners['doc:' + ev] = listeners['doc:' + ev] || []).push(fn); },
   createElement: tag => (tag === 'canvas'
     ? { width: 0, height: 0, getContext: () => mkCtx(), toDataURL: () => 'data:,' }
@@ -123,9 +126,10 @@ if (__DINO__.game.state === 'PLAYING') {
   assert(__DINO__.game.state === 'CRASHED', '不操作最终撞上障碍进入 CRASHED (guard=' + guard + ')');
 }
 
-// 重开
+// 重开（等过 400ms 防误触保护期）
 if (__DINO__.game.state === 'CRASHED') {
   const hs = __DINO__.game.hiScore;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 450); // 同步休眠 450ms
   key('Enter');
   assert(__DINO__.game.state === 'PLAYING' && __DINO__.game.score === 0, 'Enter 重开成功');
   assert(hs > 0 && store['dino-hiscore'] == hs, '最高分已持久化 hi=' + hs);

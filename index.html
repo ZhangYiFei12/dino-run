@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>恐龙跑酷 - Dino Run</title>
   <meta name="description" content="经典的离线小恐龙跑酷游戏：引导小恐龙跳过仙人掌、躲开翼龙，挑战最高分！">
   <link rel="stylesheet" href="style.css">
@@ -13,15 +13,26 @@
     <p class="page__subtitle">经典离线小恐龙 · 跳过仙人掌，躲开翼龙，挑战最高分</p>
 
     <div class="game-card" id="game-card">
+      <button class="fs-btn" id="btn-fs" aria-label="全屏切换">⛶</button>
       <canvas id="game-canvas" width="600" height="150" aria-label="恐龙跑酷游戏画面"></canvas>
     </div>
 
-    <div class="help">
+    <div class="touch-controls">
+      <button class="ctl-btn" id="btn-jump" aria-label="跳跃">⬆ 跳跃</button>
+      <button class="ctl-btn" id="btn-duck" aria-label="下蹲">⬇ 下蹲</button>
+    </div>
+
+    <div class="help help--keys">
       <div class="help__item"><kbd>空格</kbd>/<kbd>↑</kbd> 跳跃（长按跳更高）</div>
       <div class="help__item"><kbd>↓</kbd> 下蹲 / 快速下落</div>
       <div class="help__item"><kbd>Enter</kbd> 重新开始</div>
       <div class="help__item"><kbd>M</kbd> 静音</div>
-      <div class="help__item">📱 手机：点按屏幕跳跃</div>
+    </div>
+
+    <div class="help help--touch">
+      <div class="help__item">👆 点按画面或“跳跃”键起跳（长按跳更高）</div>
+      <div class="help__item">👇 按住“下蹲”键贴地滑行 / 空中快速下落</div>
+      <div class="help__item">⛶ 点右上角按钮全屏体验</div>
     </div>
 
     <footer class="footer">

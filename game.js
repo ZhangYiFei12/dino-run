@@ -513,6 +513,7 @@
       this.resize();
       window.addEventListener('resize', () => this.resize());
       this.bindInput();
+      this.bindTouchUI();
       this.makeFavicon();
 
       requestAnimationFrame(t => { game.lastTime = t; this.loop(t); });
@@ -521,7 +522,10 @@
     /** 画布尺寸自适应容器 + devicePixelRatio */
     resize() {
       const card = document.getElementById('game-card');
-      const cssW = Math.max(240, Math.min(600, card.clientWidth - 12));
+      const fs = document.fullscreenElement || document.webkitFullscreenElement ||
+                 document.body.classList.contains('immersive');
+      const cap = fs ? 960 : 600;
+      const cssW = Math.max(240, Math.min(cap, card.clientWidth - 12));
       const dpr = window.devicePixelRatio || 1;
       game.width = cssW;
       game.canvas.style.height = (cssW * CANVAS_H / CANVAS_W) + 'px';
@@ -557,12 +561,18 @@
         if (e.code === 'Space' || e.code === 'ArrowUp') game.trex.endJump();
         if (e.code === 'ArrowDown') game.trex.setDuck(false);
       });
-      // 触摸：点按跳跃
-      game.canvas.addEventListener('touchstart', (e) => {
-        e.preventDefault();
+      // 触摸：游戏卡片内任意点按 = 跳跃 / 重开（虚拟按键自己处理并阻止冒泡）
+      const card = document.getElementById('game-card');
+      card.addEventListener('touchstart', (e) => {
+        if (e.target.closest && e.target.closest('.fs-btn')) return; // 全屏按钮走 click
+        e.preventDefault(); // 阻止页面滚动/双击缩放/鼠标模拟事件
         primary(e);
       }, { passive: false });
-      // 鼠标：仅用于点重开按钮
+      // 触摸结束 → 收拢跳跃（实现“长按跳更高”）
+      document.addEventListener('touchend', () => {
+        if (game.state === 'PLAYING') game.trex.endJump();
+      });
+      // 鼠标：仅用于点重开按钮（桌面端）
       game.canvas.addEventListener('mousedown', (e) => {
         const r = game.canvas.getBoundingClientRect();
         const x = (e.clientX - r.left) * (CANVAS_W / r.width);
@@ -575,6 +585,74 @@
       });
     },
 
+    /** 移动端虚拟按键（跳跃/下蹲）+ 全屏切换 */
+    bindTouchUI() {
+      const jumpBtn = document.getElementById('btn-jump');
+      const duckBtn = document.getElementById('btn-duck');
+      const fsBtn = document.getElementById('btn-fs');
+
+      const jump = (down) => {
+        SFX.ensure();
+        if (down) {
+          if (game.state === 'WAITING') this.start();
+          else if (game.state === 'PLAYING') game.trex.startJump();
+          else if (game.state === 'CRASHED') this.restart();
+        } else {
+          game.trex.endJump();
+        }
+      };
+      ['pointerdown', 'pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
+        jumpBtn.addEventListener(ev, (e) => { e.preventDefault(); jump(ev === 'pointerdown'); });
+      });
+      const duck = (down) => {
+        SFX.ensure();
+        if (game.state === 'PLAYING') game.trex.setDuck(down);
+      };
+      duckBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); duck(true); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
+        duckBtn.addEventListener(ev, (e) => { e.preventDefault(); duck(false); });
+      });
+
+      // 长按不弹系统菜单
+      [jumpBtn, duckBtn, fsBtn].forEach(b =>
+        b.addEventListener('contextmenu', e => e.preventDefault()));
+
+      // 全屏：优先 Fullscreen API，iOS 不支持时退化为“沉浸模式”（隐藏页面杂项）
+      fsBtn.addEventListener('click', () => {
+        SFX.ensure();
+        const card = document.getElementById('game-card');
+        const active = document.fullscreenElement || document.webkitFullscreenElement ||
+                       document.body.classList.contains('immersive');
+        if (active) {
+          if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          document.body.classList.remove('immersive');
+          fsBtn.textContent = '⛶';
+        } else {
+          const req = card.requestFullscreen || card.webkitRequestFullscreen;
+          if (req) {
+            const p = req.call(card);
+            if (p && p.catch) p.catch(() => { document.body.classList.add('immersive'); });
+            if (!card.webkitRequestFullscreen) document.body.classList.add('immersive');
+          } else {
+            document.body.classList.toggle('immersive');
+          }
+          fsBtn.textContent = '✕';
+        }
+        setTimeout(() => this.resize(), 80);
+      });
+      const syncFs = () => {
+        const active = document.fullscreenElement || document.webkitFullscreenElement;
+        if (!active) {
+          document.body.classList.remove('immersive');
+          document.getElementById('btn-fs').textContent = '⛶';
+        }
+        this.resize();
+      };
+      document.addEventListener('fullscreenchange', syncFs);
+      document.addEventListener('webkitfullscreenchange', syncFs);
+    },
+
     /* ---------------- 流程 ---------------- */
     start() {
       game.state = 'PLAYING';
@@ -582,6 +660,8 @@
     },
 
     restart() {
+      // 刚撞棺不超过 400ms 时忽略重开，避免死亡瞬间误触跳过结算画面
+      if (game.state === 'CRASHED' && performance.now() - (game.crashTime || 0) < 400) return;
       game.state = 'PLAYING';
       game.speed = START_SPEED;
       game.score = 0;
@@ -597,6 +677,7 @@
 
     gameOver() {
       game.state = 'CRASHED';
+      game.crashTime = performance.now();
       SFX.hit();
       if (game.score > game.hiScore) {
         game.hiScore = game.score;
