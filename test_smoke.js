@@ -1,0 +1,138 @@
+// Node 冒烟测试：stub DOM/Canvas，跑游戏逻辑若干虚拟时间
+'use strict';
+const fs = require('fs');
+
+// ---- stubs ----
+const store = {};
+global.localStorage = {
+  getItem: k => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+};
+
+function mkCtx() {
+  return new Proxy({}, {
+    get(t, p) {
+      if (p === 'canvas') return {};
+      if (!(p in t)) t[p] = (...a) => {
+        // drawImage 校验源坐标非负
+        if (p === 'drawImage') {
+          for (const v of a.slice(1, 5)) {
+            if (typeof v === 'number' && (v < 0 || !isFinite(v))) {
+              throw new Error('drawImage bad source rect: ' + a.join(','));
+            }
+          }
+        }
+        return undefined;
+      };
+      return t[p];
+    },
+    set() { return true; },
+  });
+}
+const canvasEl = {
+  width: 600, height: 150, style: {},
+  getContext: () => mkCtx(),
+  addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 150 }),
+};
+const listeners = {};
+const cardEl = {
+  clientWidth: 612, style: {}, classList: {
+    _s: new Set(),
+    toggle(c, on) { on ? this._s.add(c) : this._s.delete(c); },
+    remove(c) { this._s.delete(c); },
+    add(c) { this._s.add(c); },
+  },
+};
+const headEl = { appendChild: () => {} };
+global.document = {
+  readyState: 'complete',
+  getElementById: id => (id === 'game-canvas' ? canvasEl : cardEl),
+  addEventListener: (ev, fn) => { (listeners['doc:' + ev] = listeners['doc:' + ev] || []).push(fn); },
+  createElement: tag => (tag === 'canvas'
+    ? { width: 0, height: 0, getContext: () => mkCtx(), toDataURL: () => 'data:,' }
+    : { rel: '', href: '', }),
+  querySelector: () => null,
+  head: headEl,
+};
+global.window = {
+  devicePixelRatio: 1,
+  addEventListener: (ev, fn) => { (listeners['win:' + ev] = listeners['win:' + ev] || []).push(fn); },
+  AudioContext: undefined,
+  webkitAudioContext: undefined,
+};
+let rafCb = null;
+global.requestAnimationFrame = cb => { rafCb = cb; };
+global.Image = class {
+  set src(v) { this.onload && this.onload(); }
+};
+
+// ---- load game ----
+// 注意：sprites.js 用 const 声明，eval 作用域不外泄，改为挂到 global
+eval(fs.readFileSync(__dirname + '/sprites.js', 'utf8')
+  .replace('const SPRITE_1X', 'global.SPRITE_1X')
+  .replace('const SPRITE_2X', 'global.SPRITE_2X'));
+eval(fs.readFileSync(__dirname + '/game.js', 'utf8'));
+
+// ---- helpers ----
+let vtime = 0;
+function frames(n, step = 16.7) {
+  for (let i = 0; i < n; i++) {
+    vtime += step;
+    const cb = rafCb; rafCb = null;
+    if (!cb) throw new Error('no rAF scheduled');
+    cb(vtime);
+  }
+}
+function key(code) {
+  (listeners['doc:keydown'] || []).forEach(fn => fn({ code, preventDefault() {} }));
+}
+function keyUp(code) {
+  (listeners['doc:keyup'] || []).forEach(fn => fn({ code }));
+}
+
+const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exitCode = 1; } else console.log('PASS:', msg); };
+
+// ---- tests ----
+frames(30); // 待机
+assert(__DINO__.game.state === 'WAITING', '初始处于待机状态');
+
+key('Space'); keyUp('Space'); // 开局
+assert(__DINO__.game.state === 'PLAYING', '按空格进入 PLAYING');
+assert(__DINO__.game.trex.jumping || __DINO__.game.trex.y < __DINO__.game.trex.groundY, '开局起跳');
+
+frames(120); // 落地
+assert(!__DINO__.game.trex.jumping && __DINO__.game.trex.y === __DINO__.game.trex.groundY, '跳跃后落地');
+assert(__DINO__.game.score > 0, '开始计分 score=' + __DINO__.game.score);
+
+// 长跑到 100 分验证加检测分音效/闪烁不崩溃，同时自动跳障碍
+for (let i = 0; i < 4000 && __DINO__.game.state === 'PLAYING' && __DINO__.game.score < 120; i++) {
+  frames(1);
+  // 简单AI：检测前方障碍并跳跃
+  const o = __DINO__.game.obstacles[0];
+  if (o && !__DINO__.game.trex.jumping && o.x - __DINO__.game.trex.x < 60 + __DINO__.game.speed * 8) {
+    key('Space'); frames(10); keyUp('Space');
+  }
+}
+assert(__DINO__.game.score >= 100, '跑到 100+ 分，当前 score=' + __DINO__.game.score + ' state=' + __DINO__.game.state);
+
+// 碰撞测试：不跳，等撞击
+if (__DINO__.game.state === 'PLAYING') {
+  let guard = 0;
+  while (__DINO__.game.state === 'PLAYING' && guard++ < 3000) frames(1);
+  assert(__DINO__.game.state === 'CRASHED', '不操作最终撞上障碍进入 CRASHED (guard=' + guard + ')');
+}
+
+// 重开
+if (__DINO__.game.state === 'CRASHED') {
+  const hs = __DINO__.game.hiScore;
+  key('Enter');
+  assert(__DINO__.game.state === 'PLAYING' && __DINO__.game.score === 0, 'Enter 重开成功');
+  assert(hs > 0 && store['dino-hiscore'] == hs, '最高分已持久化 hi=' + hs);
+}
+
+// 静音切换
+key('KeyM');
+assert(__DINO__.SFX.muted === true, 'M 键静音生效');
+
+console.log('\n冒烟测试完成');

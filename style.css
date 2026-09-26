@@ -1,0 +1,76 @@
+/* ============ 页面外壳 ============ */
+:root {
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --text: #535353;
+  --muted: #9a9a9a;
+  --border: #e3e3e5;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.page { width: 100%; max-width: 640px; text-align: center; }
+
+.page__title { font-size: 28px; font-weight: 700; letter-spacing: 1px; }
+.page__subtitle { margin-top: 6px; color: var(--muted); font-size: 14px; }
+
+/* ============ 游戏画布卡片 ============ */
+.game-card {
+  margin: 20px auto 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 6px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, .06);
+  /* 夜晚模式时由游戏脚本切换此类，颜色平滑过渡 */
+  transition: background-color 1.5s ease, border-color 1.5s ease;
+}
+.game-card.night {
+  background: #17181c;
+  border-color: #2b2d33;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+  touch-action: manipulation; /* 防止双击缩放 */
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* ============ 操作说明 ============ */
+.help {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--card);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.footer { margin-top: 26px; font-size: 12px; color: var(--muted); }
+.footer a { color: var(--muted); }
