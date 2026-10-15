@@ -132,6 +132,7 @@
    * ================================================================ */
   const game = {
     state: 'WAITING',            // WAITING | PLAYING | CRASHED
+    // 逻辑世界宽度恒为 CANVAS_W（画布显示可任意放大，见 resize 注释）
     width: CANVAS_W,
     speed: START_SPEED,
     score: 0,
@@ -519,15 +520,17 @@
       requestAnimationFrame(t => { game.lastTime = t; this.loop(t); });
     },
 
-    /** 画布尺寸自适应容器 + devicePixelRatio */
+    /**
+     * 画布尺寸自适应容器 + devicePixelRatio
+     *
+     * 重要：游戏世界坐标恒为 600×150（CANVAS_W/CANVAS_H），
+     * 这里只改变“显示像素尺寸 + 缩放矩阵”，绝不能改写 game.width！
+     * 否则全屏时障碍物生成判定会被拉大，导致障碍密集堆叠无法游玩。
+     */
     resize() {
       const card = document.getElementById('game-card');
-      const fs = document.fullscreenElement || document.webkitFullscreenElement ||
-                 document.body.classList.contains('immersive');
-      const cap = fs ? 960 : 600;
-      const cssW = Math.max(240, Math.min(cap, card.clientWidth - 12));
+      const cssW = Math.max(240, Math.min(960, card.clientWidth - 12));
       const dpr = window.devicePixelRatio || 1;
-      game.width = cssW;
       game.canvas.style.height = (cssW * CANVAS_H / CANVAS_W) + 'px';
       game.canvas.width = Math.round(cssW * dpr);
       game.canvas.height = Math.round(cssW * CANVAS_H / CANVAS_W * dpr);
@@ -694,7 +697,7 @@
       const last = game.obstacles[game.obstacles.length - 1];
       const minGap = Math.round(last.w * game.speed + 120 * 0.6);
       const maxGap = Math.round(minGap * 1.5);
-      if (last.x + last.w + rand(minGap, maxGap) < game.width) this.addObstacle();
+      if (last.x + last.w + rand(minGap, maxGap) < CANVAS_W) this.addObstacle();
     },
 
     addObstacle() {

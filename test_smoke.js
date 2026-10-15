@@ -139,4 +139,32 @@ if (__DINO__.game.state === 'CRASHED') {
 key('KeyM');
 assert(__DINO__.SFX.muted === true, 'M 键静音生效');
 
+// ---- 全屏回归测试 ----
+// 过去 bug：resize 把显示宽度写入 game.width，全屏（宽阔显示）时
+// 障碍物生成判定被拉大，障碍会堆叠到几乎贴合，根本没法玩。
+cardEl.clientWidth = 1400;          // 模拟全屏宽屏
+__DINO__.Runner.resize();
+assert(__DINO__.game.width === 600, '全屏 resize 后逻辑宽度仍恒为 600');
+assert(__DINO__.game.obstacles.every(o => o.x >= 600), '障碍物均在屏幕外(x≥600)生成');
+
+let minGapSeen = Infinity;
+for (let i = 0; i < 1500 && __DINO__.game.state === 'PLAYING'; i++) {
+  frames(1);
+  const list = __DINO__.game.obstacles.slice().sort((a, b) => a.x - b.x);
+  for (let j = 1; j < list.length; j++) {
+    const prev = list[j - 1], cur = list[j];
+    if (prev.x >= 0 && prev.x + prev.w <= 600) {   // 前一个已在屏内
+      minGapSeen = Math.min(minGapSeen, cur.x - (prev.x + prev.w));
+    }
+  }
+  // 简单 AI 躲避
+  const o = __DINO__.game.obstacles.filter(k => k.x + k.w > 24).sort((a, b) => a.x - b.x)[0];
+  if (o && !__DINO__.game.trex.jumping && o.x - __DINO__.game.trex.x < 60 + __DINO__.game.speed * 8) {
+    key('Space'); frames(8); keyUp('Space');
+  }
+}
+assert(__DINO__.game.width === 600, '全屏游玩期间逻辑宽度未被改写');
+assert(minGapSeen === Infinity || minGapSeen >= 150,
+  '全屏下障碍间距正常 minGap=' + (minGapSeen === Infinity ? '∞' : minGapSeen.toFixed(0)));
+
 console.log('\n冒烟测试完成');
