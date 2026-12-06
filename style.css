@@ -72,14 +72,16 @@ body {
 .game-card:-webkit-full-screen { display: flex; align-items: center; justify-content: center; border: none; border-radius: 0; }
 .game-card:-webkit-full-screen #game-canvas { max-width: 960px; }
 
-/* 全屏时按钮移到右下角，避免遮挡画面右上角的分数 */
-.game-card:fullscreen .fs-btn,
-.game-card:-webkit-full-screen .fs-btn {
+/* 全屏/沉浸时按钮移到右下角，避免遮挡画面右上角的分数 */
+.game-card.fs-on .fs-btn,
+body.immersive .fs-btn {
   top: auto;
-  bottom: 10px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
   right: 10px;
   opacity: .55;
 }
+.game-card.fs-on .fs-btn:active,
+body.immersive .fs-btn:active { opacity: 1; }
 
 /* 沉浸模式（iOS 不支持全屏 API 时的替代：隐藏无关元素） */
 body.immersive { padding: 0; overflow: hidden; touch-action: none; }

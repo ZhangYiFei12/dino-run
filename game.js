@@ -28,6 +28,8 @@
   const ACCELERATION = 0.001;    // 每帧加速度
   const DIST_COEFF = 0.025;      // 里程 → 分数
   const INVERT_EVERY = 700;      // 每多少分切换昼夜
+  const STEP_MS = 1000 / FPS;    // 物理子步长（≤16.7ms，防隧穿）
+  const MAX_FRAME_MS = 100;      // 单帧最大真实时间（切后台回来不瞬移）
 
   // 精灵表坐标：[0] = 1x(LDPI)，[1] = 2x(HDPI)
   const SPR = {
@@ -67,7 +69,13 @@
     { x: 10, y: 32, w: 14, h: 7 }, { x: 1, y: 24, w: 29, h: 5 },
     { x: 5, y: 30, w: 21, h: 4 },  { x: 9, y: 34, w: 15, h: 4 },
   ];
-  const TREX_BOXES_DUCK = [{ x: 1, y: 18, w: 55, h: 25 }];
+  // 下蹲碰撞盒（实测自下蹲帧像素：59x25，贴图顶 = this.y + 22，底贴地）
+  // 上半 0..15 为头/背/尾实心，下半 15..25 仅剩腿部（x 11..36）
+  // 坐标仍以站立锚点 this.y（=GROUND_Y-47）为基准，因此统一 +22 对齐贴图
+  const TREX_BOXES_DUCK = [
+    { x: 0,  y: 22, w: 59, h: 15 },  // 头/背/尾
+    { x: 11, y: 37, w: 25, h: 10 },  // 腿（贴地）
+  ];
   const CACTUS_S_BOXES = [
     { x: 0, y: 7, w: 5, h: 27 }, { x: 4, y: 0, w: 6, h: 34 }, { x: 10, y: 4, w: 14, h: 30 },
   ];
@@ -132,8 +140,7 @@
    * ================================================================ */
   const game = {
     state: 'WAITING',            // WAITING | PLAYING | CRASHED
-    // 逻辑世界宽度恒为 CANVAS_W（画布显示可任意放大，见 resize 注释）
-    width: CANVAS_W,
+    speed: START_SPEED,
     speed: START_SPEED,
     score: 0,
     hiScore: +(localStorage.getItem('dino-hiscore') || 0),
@@ -384,8 +391,11 @@
       this.size = size;
       this.w = type.w * size;
       this.h = type.h;
-      // 翼龙随机高度（低/中/高）
-      this.y = type.fly ? [GROUND_Y - 40, GROUND_Y - 65, GROUND_Y - 90][randInt(0, 2)] : type.y;
+      // 翼龙三档高度（矩阵模拟验证，speed 6~13 全区间结论一致）：
+      //   y=100 低空：滑铲撞，必须跳跃
+      //   y=78  中空：跳跃或滑铲均可
+      //   y=60  高空：站立即可通过（纯压气氛，不影响手感）
+      this.y = type.fly ? [GROUND_Y - 40, GROUND_Y - 62, GROUND_Y - 80][randInt(0, 2)] : type.y;
       this.x = CANVAS_W + 20;
       this.speedOffset = type.fly ? rand(-0.8, 0.4) : 0; // 翼龙相对地面速度偏移
       this.frame = 0;
@@ -497,6 +507,7 @@
     init() {
       game.canvas = document.getElementById('game-canvas');
       game.ctx = game.canvas.getContext('2d');
+      game.cardEl = document.getElementById('game-card');
 
       // HiDPI：>1 使用 2x 精灵图
       game.scale = window.devicePixelRatio > 1 ? 2 : 1;
@@ -524,11 +535,10 @@
      * 画布尺寸自适应容器 + devicePixelRatio
      *
      * 重要：游戏世界坐标恒为 600×150（CANVAS_W/CANVAS_H），
-     * 这里只改变“显示像素尺寸 + 缩放矩阵”，绝不能改写 game.width！
-     * 否则全屏时障碍物生成判定会被拉大，导致障碍密集堆叠无法游玩。
+     * 这里只改变“显示像素尺寸 + 缩放矩阵”，世界坐标恒为 CANVAS_W×CANVAS_H。
      */
     resize() {
-      const card = document.getElementById('game-card');
+      const card = game.cardEl;
       const cssW = Math.max(240, Math.min(960, card.clientWidth - 12));
       const dpr = window.devicePixelRatio || 1;
       game.canvas.style.height = (cssW * CANVAS_H / CANVAS_W) + 'px';
@@ -564,17 +574,18 @@
         if (e.code === 'Space' || e.code === 'ArrowUp') game.trex.endJump();
         if (e.code === 'ArrowDown') game.trex.setDuck(false);
       });
-      // 触摸：游戏卡片内任意点按 = 跳跃 / 重开（虚拟按键自己处理并阻止冒泡）
-      const card = document.getElementById('game-card');
+      // 触摸：游戏卡片内任意点按 = 跳跃 / 重开（虚拟按键 / 全屏按钮自己处理）
+      const card = game.cardEl;
       card.addEventListener('touchstart', (e) => {
-        if (e.target.closest && e.target.closest('.fs-btn')) return; // 全屏按钮走 click
+        // 虚拟按键与全屏按钮在自己的处理器里处理，这里忽略
+        if (e.target.closest && e.target.closest('.fs-btn, .touch-controls, .ctl-btn')) return;
         e.preventDefault(); // 阻止页面滚动/双击缩放/鼠标模拟事件
         primary(e);
       }, { passive: false });
-      // 触摸结束 → 收拢跳跃（实现“长按跳更高”）
-      document.addEventListener('touchend', () => {
+      card.addEventListener('touchend', (e) => {
+        if (e.target.closest && e.target.closest('.fs-btn, .touch-controls, .ctl-btn')) return;
         if (game.state === 'PLAYING') game.trex.endJump();
-      });
+      }, { passive: false });
       // 鼠标：仅用于点重开按钮（桌面端）
       game.canvas.addEventListener('mousedown', (e) => {
         const r = game.canvas.getBoundingClientRect();
@@ -604,52 +615,82 @@
           game.trex.endJump();
         }
       };
-      ['pointerdown', 'pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
-        jumpBtn.addEventListener(ev, (e) => { e.preventDefault(); jump(ev === 'pointerdown'); });
+      // 用 Pointer Events 并捕获指针，保证按住后滑出按钮仍能收到 up
+      jumpBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { jumpBtn.setPointerCapture(e.pointerId); } catch (_) {}
+        jump(true);
       });
+      ['pointerup', 'pointercancel'].forEach(ev =>
+        jumpBtn.addEventListener(ev, (e) => { e.preventDefault(); jump(false); }));
+      jumpBtn.addEventListener('lostpointercapture', () => jump(false));
+
       const duck = (down) => {
         SFX.ensure();
         if (game.state === 'PLAYING') game.trex.setDuck(down);
       };
-      duckBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); duck(true); });
-      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
-        duckBtn.addEventListener(ev, (e) => { e.preventDefault(); duck(false); });
+      duckBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { duckBtn.setPointerCapture(e.pointerId); } catch (_) {}
+        duck(true);
       });
+      ['pointerup', 'pointercancel'].forEach(ev =>
+        duckBtn.addEventListener(ev, (e) => { e.preventDefault(); duck(false); }));
+      duckBtn.addEventListener('lostpointercapture', () => duck(false));
 
       // 长按不弹系统菜单
       [jumpBtn, duckBtn, fsBtn].forEach(b =>
         b.addEventListener('contextmenu', e => e.preventDefault()));
 
-      // 全屏：优先 Fullscreen API，iOS 不支持时退化为“沉浸模式”（隐藏页面杂项）
+      // 全屏：优先 Fullscreen API，不支持/被拒时退化为“沉浸模式”（隐藏页面杂项）
+      const setFsUI = (on) => {
+        fsBtn.textContent = on ? '✕' : '⛶';
+        game.cardEl.classList.toggle('fs-on', on);
+      };
+      const isFsActive = () => !!(document.fullscreenElement || document.webkitFullscreenElement ||
+        document.body.classList.contains('immersive'));
+
       fsBtn.addEventListener('click', () => {
         SFX.ensure();
-        const card = document.getElementById('game-card');
-        const active = document.fullscreenElement || document.webkitFullscreenElement ||
-                       document.body.classList.contains('immersive');
-        if (active) {
+        const card = game.cardEl;
+        if (isFsActive()) {
+          document.body.classList.remove('immersive');
           if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
           else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-          document.body.classList.remove('immersive');
-          fsBtn.textContent = '⛶';
-        } else {
-          const req = card.requestFullscreen || card.webkitRequestFullscreen;
-          if (req) {
-            const p = req.call(card);
-            if (p && p.catch) p.catch(() => { document.body.classList.add('immersive'); });
-            if (!card.webkitRequestFullscreen) document.body.classList.add('immersive');
-          } else {
-            document.body.classList.toggle('immersive');
-          }
-          fsBtn.textContent = '✕';
+          setFsUI(false);
+          setTimeout(() => this.resize(), 80);
+          return;
         }
+        const req = card.requestFullscreen || card.webkitRequestFullscreen;
+        if (!req) { // iOS Safari 等：直接沉浸模式
+          document.body.classList.add('immersive');
+          setFsUI(true);
+          setTimeout(() => this.resize(), 80);
+          return;
+        }
+        try {
+          const p = req.call(card);
+          if (p && typeof p.then === 'function') {
+            p.then(() => setFsUI(true))
+             .catch(() => { // 被拒（iPad Safari 等）→ 降级沉浸模式
+               document.body.classList.add('immersive');
+               setFsUI(true);
+               setTimeout(() => this.resize(), 80);
+             });
+          } else {
+            setFsUI(true);
+          }
+        } catch (_) {
+          document.body.classList.add('immersive');
+          setFsUI(true);
+        }
+        // 兼容旧版同步 API：首次点击先给予视觉反馈
+        setFsUI(true);
         setTimeout(() => this.resize(), 80);
       });
+
       const syncFs = () => {
-        const active = document.fullscreenElement || document.webkitFullscreenElement;
-        if (!active) {
-          document.body.classList.remove('immersive');
-          document.getElementById('btn-fs').textContent = '⛶';
-        }
+        setFsUI(isFsActive());
         this.resize();
       };
       document.addEventListener('fullscreenchange', syncFs);
@@ -672,7 +713,7 @@
       game.obstacles = [];
       game.inverted = false;
       game.invertCount = 0;
-      document.getElementById('game-card').classList.remove('night');
+      game.cardEl.classList.remove('night');
       game.trex.reset();
       game.clouds = [new Cloud()];
       SFX.press();
@@ -713,6 +754,10 @@
     },
 
     /* ---------------- 每帧更新 ---------------- */
+    /**
+     * 把一帧拆成若干固定小步（≤ STEP_MS），防止高刷/掉帧时单帧位移过大
+     * 导致碰撞盒隧穿（穿透窄仙人掌）。dt 已在外层钳到 MAX_FRAME_MS。
+     */
     update(dt) {
       game.board.update(dt);
       game.night.update(dt, game.inverted);
@@ -722,9 +767,21 @@
 
       if (game.state !== 'PLAYING') { game.trex.update(dt); return; }
 
+      let remain = dt;
+      while (remain > 0) {
+        const step = Math.min(remain, STEP_MS);
+        remain -= step;
+        if (!this.step(step)) return; // 撞毁后中止本帧后续子步
+      }
+    },
+
+    /** 单个物理子步；返回 false 表示已撞毁 */
+    step(dt) {
+      const f = dt / (1000 / FPS);
+
       // 速度与里程
-      game.speed = Math.min(MAX_SPEED, game.speed + ACCELERATION * (dt / (1000 / FPS)));
-      game.distanceRan += game.speed * (dt / (1000 / FPS));
+      game.speed = Math.min(MAX_SPEED, game.speed + ACCELERATION * f);
+      game.distanceRan += game.speed * f;
       const newScore = Math.round(game.distanceRan * DIST_COEFF);
       if (Math.floor(newScore / 100) > Math.floor(game.score / 100)) {
         SFX.point();
@@ -736,7 +793,7 @@
       if (Math.floor(game.score / INVERT_EVERY) > game.invertCount) {
         game.invertCount = Math.floor(game.score / INVERT_EVERY);
         game.inverted = !game.inverted;
-        document.getElementById('game-card').classList.toggle('night', game.inverted);
+        game.cardEl.classList.toggle('night', game.inverted);
       }
 
       game.trex.update(dt);
@@ -751,10 +808,11 @@
       for (const o of game.obstacles) {
         for (const tb of tBoxes) {
           for (const ob of o.getBoxes()) {
-            if (boxHit(tb, ob)) { this.gameOver(); return; }
+            if (boxHit(tb, ob)) { this.gameOver(); return false; }
           }
         }
       }
+      return true;
     },
 
     /* ---------------- 渲染 ---------------- */
@@ -773,7 +831,7 @@
 
     loop(t) {
       if (!game.lastTime) game.lastTime = t;
-      const dt = Math.min(t - game.lastTime, 100); // 钳制最大帧间隔，防瞬移
+      const dt = Math.min(t - game.lastTime, MAX_FRAME_MS); // 钳制最大帧间隔，防瞬移
       game.lastTime = t;
       this.update(dt);
       this.render();
@@ -808,5 +866,5 @@
   }
 
   // 调试句柄（控制台可用 __DINO__.game 查看状态，例如无敌：__DINO__.game.obstacles = []）
-  globalThis.__DINO__ = { game, Runner, SFX };
+  globalThis.__DINO__ = { game, Runner, SFX, Obstacle, OBSTACLE_TYPES, Trex };
 })();
